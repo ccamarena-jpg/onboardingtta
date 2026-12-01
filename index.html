@@ -180,7 +180,7 @@ const QUIZ = [
 
 /* ===================== ESTADO Y NAVEGACIÓN ===================== */
 // mode: cover | p1 (datos) | p2 (capacitación + contrato)
-const S = {mode:"cover", step:0, perfil:null, data:{}, files:{}, slide:0, consent:false, horaOk:false, dni:null, nombre:"", contrato:null};
+const S = {mode:"cover", step:0, perfil:null, data:{}, files:{}, slide:0, consent:false, horaOk:false, dni:null, nombre:"", contrato:null, plan:null};
 const STEPS = {p1:["Perfil","Horario","Mis datos"], p2:["Verificación","Capacitación Buk","Contrato"]};
 const $ = s=>document.querySelector(s);
 const view = $("#view");
@@ -335,7 +335,7 @@ function vDone1(){
 
 /* ---------- P2 · 1. Verificación ---------- */
 async function consultar(dni,nac){
-  if(DEMO)return {found:true,alta:true,hoja:"contratado",perfil:PERFILES.bo.nombre,nombre:"Colaborador Demo",contratoB64:null};
+  if(DEMO)return {found:true,alta:true,hoja:"contratado",perfil:/practicante/.test(location.search)?PERFILES.pre.nombre:PERFILES.bo.nombre,hoja:/practicante/.test(location.search)?"practicante":"contratado",nombre:"Colaborador Demo",contratoB64:"JVBERi0xLjQK",planB64:/practicante/.test(location.search)?"JVBERi0xLjQK":null};
   const urls=[...new Set(Object.values(ENDPOINTS))];
   const rs=await Promise.all(urls.map(u=>fetch(u,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({action:"estado",dni,nac})}).then(r=>r.json()).catch(()=>null)));
   if(rs.every(r=>!r))throw new Error("no hay conexión con el servidor");
@@ -360,6 +360,7 @@ function vAcceso(msg=""){
       S.perfil=Object.keys(PERFILES).find(k=>PERFILES[k].nombre===r.perfil)||(r.hoja=="practicante"?"pre":"bo");
       if(!r.alta){$("#res").innerHTML=`<div class="note"><b>Hola ${esc((r.nombre||"").split(" ")[0])}</b>: recibimos tus datos ✔. Todavía estamos preparando tu alta en Buk y tu contrato. Te avisaremos por correo y podrás continuar aquí.</div>`;b.disabled=false;b.textContent="Verificar";return}
       S.contrato=r.contratoB64?{b64:r.contratoB64,name:r.contratoName||"contrato.pdf",type:r.contratoMime||"application/pdf"}:null;
+      S.plan=r.planB64?{b64:r.planB64,name:r.planName||"plan-de-aprendizaje.pdf",type:r.planMime||"application/pdf"}:null;
       S.slide=0;nav(1);
     }catch(e){$("#res").innerHTML=`<p class="err">No pudimos consultar: ${esc(e.message)}. Intenta nuevamente.</p>`;b.disabled=false;b.textContent="Verificar"}
   };
@@ -387,19 +388,24 @@ function vQuiz(){
 }
 
 /* ---------- P2 · 3. Contrato ---------- */
+const blobUrl=c=>{if(!c)return "";try{const bytes=Uint8Array.from(atob(c.b64),x=>x.charCodeAt(0));return URL.createObjectURL(new Blob([bytes],{type:c.type}))}catch(e){return ""}};
 function vContrato(){
-  const prac=PERFILES[S.perfil].tipo=="practicante",c=S.contrato;
-  let url="";if(c){try{const bytes=Uint8Array.from(atob(c.b64),x=>x.charCodeAt(0));url=URL.createObjectURL(new Blob([bytes],{type:c.type}))}catch(e){}}
+  const prac=PERFILES[S.perfil].tipo=="practicante";
+  // Documentos a entregar: contratados = contrato; practicantes = convenio + plan de aprendizaje
+  const docs=prac?[{id:"dl1",t:"Convenio de prácticas",c:S.contrato,def:"convenio.pdf"},{id:"dl2",t:"Plan de aprendizaje",c:S.plan,def:"plan-de-aprendizaje.pdf"}]
+                 :[{id:"dl1",t:"Contrato de trabajo",c:S.contrato,def:"contrato.pdf"}];
+  docs.forEach(d=>d.url=blobUrl(d.c));
+  const listo=docs.every(d=>d.url);
   view.innerHTML=`<div class="card"><h1>¡Todo listo! 🎉</h1><p>Completaste tus datos y la capacitación de Buk.</p>
-  <h3>${prac?"Tu convenio de prácticas":"Tu contrato"}</h3>
-  <div class="good" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span><b>${prac?"Convenio de prácticas":"Contrato de trabajo"}</b><br><span class="mut">${url?"Disponible para descargar":"RRHH aún no cargó el archivo; vuelve en unas horas"}</span></span>
-  <a class="p ${url?'':'dis'}" href="${url}" download="${esc(c?.name||'contrato.pdf')}" id="dl">⬇ Descargar</a></div>
-  <label style="margin-top:12px;font-weight:400"><input type="checkbox" id="c" ${url?'':'disabled'}> Descargué y leí mi ${prac?"convenio":"contrato"}.</label>
-  <h3>Recuerda</h3><ul><li>Ingreso máximo <b>${HORA_MAX_INGRESO}</b> · jornada de <b>${PERFILES[S.perfil].horas} horas</b> (incluye refrigerio).</li><li>Activa tu usuario en <b>ttaudit.buk.pe</b> con la invitación de tu correo.</li><li>Marca ingreso y salida en <b>Buk Asistencia Colaborador</b> en home office y días que empiezas en campo.</li></ul>
+  <h3>${prac?"Tus documentos":"Tu contrato"}</h3>
+  ${docs.map(d=>`<div class="good" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span><b>${d.t}</b><br><span class="mut">${d.url?"Disponible para descargar":"RRHH aún no cargó el archivo; vuelve en unas horas"}</span></span>
+  <a class="p ${d.url?'':'dis'}" href="${d.url}" download="${esc(d.c?.name||d.def)}" id="${d.id}">⬇ Descargar</a></div>`).join("")}
+  <label style="margin-top:12px;font-weight:400"><input type="checkbox" id="c" ${listo?'':'disabled'}> Descargué y leí ${prac?"mi convenio de prácticas y mi plan de aprendizaje":"mi contrato"}.</label>
+  <h3>Recuerda</h3><ul><li>Ingreso máximo <b>${HORA_MAX_INGRESO}</b> · jornada de <b>${PERFILES[S.perfil].horas} horas</b> (incluye refrigerio).</li><li><b>Toda tardanza deberá ser justificada.</b></li><li>Activa tu usuario en <b>ttaudit.buk.pe</b> con la invitación de tu correo.</li><li>Marca ingreso y salida en <b>Buk Asistencia Colaborador</b> en home office y días que empiezas en campo.</li></ul>
   <p class="mut">¿Dudas? Escribe a RRHH.</p><div class="btns"><button class="s" id="back">Atrás</button><button class="p" id="fin" disabled>Finalizar</button></div></div>`;
   $("#c").onchange=e=>$("#fin").disabled=!e.target.checked;
   $("#back").onclick=()=>nav(1);
-  $("#fin").onclick=async()=>{try{await save({"Capacitación Buk":"Completada","Contrato descargado":"Sí"},true)}catch(e){}
+  $("#fin").onclick=async()=>{try{await save({"Capacitación Buk":"Completada","Contrato descargado":"Sí",...(prac?{"Plan de aprendizaje descargado":"Sí"}:{})},true)}catch(e){}
     view.innerHTML='<div class="card" style="text-align:center"><div style="font-size:54px">🚀</div><h1>¡Bienvenido/a al equipo!</h1><p>Tu onboarding quedó completo. Ya puedes cerrar esta ventana.</p></div>'};
 }
 render();

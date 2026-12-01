@@ -8,7 +8,10 @@
  *
  * RRHH, cuando termine el alta en Buk y tenga el contrato:
  *   1) escribe "Sí" en la columna "Alta Buk"
- *   2) pega el link de Drive del contrato en "Contrato (link Drive)"
+ *   2) pega el link de Drive del contrato (o convenio) en "Contrato (link Drive)"
+ *      Solo practicantes: pega además el link del plan de aprendizaje en
+ *      "Plan de aprendizaje (link Drive)" (la columna se crea sola con el primer registro nuevo,
+ *      o créala tú con ese nombre exacto en la fila 1)
  *      (el archivo puede quedar PRIVADO: el script lo lee y lo entrega solo
  *       a quien verifique DNI + fecha de nacimiento).
  *
@@ -26,6 +29,7 @@ const SHEETS = {
 };
 const CARPETA_ARCHIVOS_ID = "PEGAR_ID_CARPETA_DRIVE"; // carpeta privada: DNI, recibos, fotos
 const COL_ALTA = "Alta Buk", COL_CONTRATO = "Contrato (link Drive)";
+const COL_PLAN = "Plan de aprendizaje (link Drive)"; // solo hoja de practicantes
 const MAX_CONTRATO_BYTES = 8 * 1024 * 1024;
 
 function doGet() { return ContentService.createTextOutput("TT Audit onboarding OK"); }
@@ -71,6 +75,7 @@ function guardar(p) {
   let headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   const nuevo = !!p.data["Aceptó horario"]; // viene de la Parte 1 (formulario completo)
   if (nuevo) { if (row[COL_ALTA] === undefined) row[COL_ALTA] = ""; if (row[COL_CONTRATO] === undefined) row[COL_CONTRATO] = ""; }
+  if (nuevo && p.hoja === "practicante" && row[COL_PLAN] === undefined) row[COL_PLAN] = "";
   Object.keys(row).forEach(k => { if (headers.indexOf(k) < 0) { sh.getRange(1, headers.length + 1).setValue(k); headers.push(k); } });
   if (nuevo) row["Marca temporal"] = new Date();
 
@@ -90,6 +95,16 @@ function guardar(p) {
 }
 
 /* ---------- PARTE 2: estado + contrato ---------- */
+// Lee un archivo de Drive a partir del link pegado en la celda (el archivo puede ser privado).
+function leerArchivo(link) {
+  const m = String(link || "").match(/[-\w]{25,}/);
+  if (!m) return null;
+  try {
+    const f = DriveApp.getFileById(m[0]), blob = f.getBlob(), bytes = blob.getBytes();
+    if (bytes.length > MAX_CONTRATO_BYTES) return null;
+    return {b64: Utilities.base64Encode(bytes), name: f.getName(), mime: blob.getContentType()};
+  } catch (err) { return null; } // sin acceso al archivo: se entrega sin él
+}
 function estado(p) {
   const dni = String(p.dni || "").replace(/\s/g, ""), nac = String(p.nac || "");
   if (!dni || !nac) return {found: false};
@@ -104,16 +119,14 @@ function estado(p) {
       if (dniKey(row[iDni]) !== dniKey(dni) || fechaISO(row[iNac]) !== nac) continue;
       const out = {found: true, hoja: hoja, perfil: String(row[H.indexOf("Perfil")] || ""), nombre: String(row[H.indexOf(cfg.nameCol)] || ""),
                    alta: norm(row[H.indexOf(COL_ALTA)]) === "si"};
-      const link = String(row[H.indexOf(COL_CONTRATO)] || "");
-      const m = out.alta && link.match(/[-\w]{25,}/);
-      if (m) {
-        try {
-          const f = DriveApp.getFileById(m[0]), blob = f.getBlob();
-          if (blob.getBytes().length <= MAX_CONTRATO_BYTES) {
-            out.contratoB64 = Utilities.base64Encode(blob.getBytes());
-            out.contratoName = f.getName(); out.contratoMime = blob.getContentType();
-          }
-        } catch (err) { /* sin acceso al archivo: se entrega sin contrato */ }
+      if (out.alta) {
+        const c = leerArchivo(row[H.indexOf(COL_CONTRATO)]);
+        if (c) { out.contratoB64 = c.b64; out.contratoName = c.name; out.contratoMime = c.mime; }
+        // Solo practicantes: segundo documento junto al convenio
+        if (hoja === "practicante") {
+          const pl = leerArchivo(row[H.indexOf(COL_PLAN)]);
+          if (pl) { out.planB64 = pl.b64; out.planName = pl.name; out.planMime = pl.mime; }
+        }
       }
       return out;
     }
